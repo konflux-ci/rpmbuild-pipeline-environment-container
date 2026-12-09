@@ -111,7 +111,8 @@ def _package(name, version, source=None, checksum=None):
 
 def test_collect_metadata_prefers_checksum(tmp_path):
     """An entry with a checksum wins over one without; invalid lockfiles are skipped."""
-    _touch(tmp_path / "Cargo.lock", "version = 4\n" + _package("serde", "1.0.228") + _package("rand", "0.9.0", REGISTRY, "aa"))
+    _touch(tmp_path / "Cargo.lock",
+           "version = 4\n" + _package("serde", "1.0.228") + _package("rand", "0.9.0", REGISTRY, "aa"))
     _touch(tmp_path / "vendor" / "x" / "Cargo.lock", "version = 4\n" + _package("serde", "1.0.228", REGISTRY, "bb"))
     _touch(tmp_path / "vendor" / "y" / "Cargo.lock", "this is = = not toml")
 
@@ -129,7 +130,7 @@ def test_render_recovered_metadata():
     assert text.endswith('name = "b"\nversion = "2.0.0"\n')
 
 
-def test_tree_recovers_metadata_only_for_bundled_crates(tmp_path):
+def test_tree_recovers_bundled_metadata(tmp_path):
     """The new lockfile keeps checksums of bundled crates and drops the other crates."""
     _touch(tmp_path / "Cargo.lock", "version = 4\n" + _package("serde", "1.0.228", REGISTRY, "aa")
            + _package("unbundled", "1.0.0", REGISTRY, "cc"))
