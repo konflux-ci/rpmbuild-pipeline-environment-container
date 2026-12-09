@@ -15,6 +15,10 @@ Cargo.lock listing exactly those crates, so the SBOM generator reports the
 bundled crates through its regular cargo support.  If no built RPM declares a
 bundled crate, nothing is changed.
 
+The "source" and "checksum" of each listed crate are recovered from the
+original Cargo.lock files, which are read before they are replaced.  A crate
+that appears in none of them is listed with its name and version only.
+
 Only the extracted copy is modified, never the built artifacts.  Errors are
 raised, not swallowed, so the caller decides whether they are fatal.
 """
@@ -23,6 +27,7 @@ import argparse
 import logging
 import os
 import sys
+import tomllib
 
 from common_utils import run_command, setup_logging
 
@@ -31,6 +36,8 @@ LOCKFILE = "Cargo.lock"
 # Written first and renamed last, so that a failure before the original
 # lockfiles are removed leaves the extracted sources untouched.
 TEMP_LOCKFILE = "Cargo.lock.bundled"
+# Cargo.lock package fields carried over from the original lockfiles.
+RECOVERED_FIELDS = ("source", "checksum")
 
 
 def parse_bundled_crates(provides):
@@ -80,12 +87,53 @@ def _toml_string(value):
     return '"' + value.replace("\\", "\\\\").replace('"', '\\"') + '"'
 
 
-def render_cargo_lock(crates):
+def collect_lock_metadata(src_dir):
+    """
+    Read the source and checksum of every package in the Cargo.lock files
+    below src_dir.
+
+    The same crate usually appears in several lockfiles.  An entry that has a
+    checksum wins over one that has none; otherwise the first one found (in
+    sorted path order) is kept.  A lockfile that is not valid TOML is skipped
+    with a warning, since the metadata is a best-effort addition.
+
+    :param src_dir: Extracted source tree
+    :type src_dir: str
+    :returns: Dict mapping (name, version) to a dict of recovered fields
+    :rtype: dict
+    """
+    metadata = {}
+    for current, dirs, files in os.walk(src_dir):
+        dirs.sort()
+        if LOCKFILE not in files:
+            continue
+        path = os.path.join(current, LOCKFILE)
+        try:
+            with open(path, "rb") as handle:
+                packages = tomllib.load(handle).get("package", [])
+        except tomllib.TOMLDecodeError as error:
+            logging.warning("Ignoring %s while recovering crate metadata: %s", path, error)
+            continue
+        for package in packages:
+            name, version = package.get("name"), package.get("version")
+            if not name or not version:
+                continue
+            fields = {key: package[key] for key in RECOVERED_FIELDS if key in package}
+            known = metadata.get((name, version))
+            if known is None or ("checksum" not in known and "checksum" in fields):
+                metadata[(name, version)] = fields
+    return metadata
+
+
+def render_cargo_lock(crates, metadata=None):
     """
     Render a minimal Cargo.lock listing the given crates, sorted.
 
     :param crates: Iterable of (name, version) tuples
     :type crates: iterable
+    :param metadata: Optional dict from collect_lock_metadata(); the source and
+        checksum it holds for a crate are written after its version
+    :type metadata: dict
     :returns: Cargo.lock file content
     :rtype: str
     """
@@ -94,8 +142,12 @@ def render_cargo_lock(crates):
         "version = 4",
         "",
     ]
+    metadata = metadata or {}
     for name, version in sorted(crates):
-        lines += ["[[package]]", f"name = {_toml_string(name)}", f"version = {_toml_string(version)}", ""]
+        lines += ["[[package]]", f"name = {_toml_string(name)}", f"version = {_toml_string(version)}"]
+        fields = metadata.get((name, version), {})
+        lines += [f"{key} = {_toml_string(fields[key])}" for key in RECOVERED_FIELDS if key in fields]
+        lines.append("")
     return "\n".join(lines)
 
 
@@ -112,7 +164,7 @@ def normalize_source_tree(src_dir, crates):
     """
     temp_path = os.path.join(src_dir, TEMP_LOCKFILE)
     with open(temp_path, "w", encoding="utf-8") as handle:
-        handle.write(render_cargo_lock(crates))
+        handle.write(render_cargo_lock(crates, collect_lock_metadata(src_dir)))
     removed = 0
     for current, _, files in os.walk(src_dir):
         if LOCKFILE in files:

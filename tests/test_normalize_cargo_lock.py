@@ -10,6 +10,7 @@ import pytest
 
 import normalize_cargo_lock
 from normalize_cargo_lock import (
+    collect_lock_metadata,
     get_bundled_crates,
     normalize,
     normalize_source_tree,
@@ -94,6 +95,51 @@ def test_tree_replaces_every_lockfile(tmp_path):
     assert (tmp_path / "vendor" / "foo" / "Cargo.toml").read_text(encoding="utf-8") == "keep"
     assert (tmp_path / "Cargo.lock.orig").exists()
     assert not (tmp_path / "Cargo.lock.bundled").exists()
+
+
+REGISTRY = "registry+https://github.com/rust-lang/crates.io-index"
+
+
+def _package(name, version, source=None, checksum=None):
+    lines = ["[[package]]", f'name = "{name}"', f'version = "{version}"']
+    if source:
+        lines.append(f'source = "{source}"')
+    if checksum:
+        lines.append(f'checksum = "{checksum}"')
+    return "\n".join(lines) + "\n\n"
+
+
+def test_collect_metadata_prefers_checksum(tmp_path):
+    """An entry with a checksum wins over one without; invalid lockfiles are skipped."""
+    _touch(tmp_path / "Cargo.lock", "version = 4\n" + _package("serde", "1.0.228") + _package("rand", "0.9.0", REGISTRY, "aa"))
+    _touch(tmp_path / "vendor" / "x" / "Cargo.lock", "version = 4\n" + _package("serde", "1.0.228", REGISTRY, "bb"))
+    _touch(tmp_path / "vendor" / "y" / "Cargo.lock", "this is = = not toml")
+
+    assert collect_lock_metadata(str(tmp_path)) == {
+        ("serde", "1.0.228"): {"source": REGISTRY, "checksum": "bb"},
+        ("rand", "0.9.0"): {"source": REGISTRY, "checksum": "aa"},
+    }
+
+
+def test_render_recovered_metadata():
+    """Source and checksum follow the version; crates without metadata get none."""
+    text = render_cargo_lock(
+        {("a", "1.0.0"), ("b", "2.0.0")}, {("a", "1.0.0"): {"source": REGISTRY, "checksum": "aa"}})
+    assert f'name = "a"\nversion = "1.0.0"\nsource = "{REGISTRY}"\nchecksum = "aa"\n' in text
+    assert text.endswith('name = "b"\nversion = "2.0.0"\n')
+
+
+def test_tree_recovers_metadata_only_for_bundled_crates(tmp_path):
+    """The new lockfile keeps checksums of bundled crates and drops the other crates."""
+    _touch(tmp_path / "Cargo.lock", "version = 4\n" + _package("serde", "1.0.228", REGISTRY, "aa")
+           + _package("unbundled", "1.0.0", REGISTRY, "cc"))
+
+    normalize_source_tree(str(tmp_path), {("serde", "1.0.228"), ("new", "0.1.0")})
+
+    content = (tmp_path / "Cargo.lock").read_text(encoding="utf-8")
+    assert 'checksum = "aa"' in content
+    assert "unbundled" not in content and 'checksum = "cc"' not in content
+    assert 'name = "new"\nversion = "0.1.0"\n' in content
 
 
 def test_tree_without_lockfile(tmp_path):
