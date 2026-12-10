@@ -1,5 +1,5 @@
 # hadolint global ignore=DL3020,DL3041 # ADD vs COPY, dnf install without specific version
-FROM registry.fedoraproject.org/fedora:45@sha256:d43052516a129d5623a3d294272a4af345b33fa6668d28e59be16eefde1bed5c
+FROM registry.fedoraproject.org/fedora:45@sha256:2a8cb8540118875bb5b48ffba9c8a670e2a8bcd61153856a5f8a46158e001104
 # https://github.com/containers/buildah/issues/3666#issuecomment-1351992335
 VOLUME /var/lib/containers
 
