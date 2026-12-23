@@ -8,6 +8,8 @@ on:
 
 jobs:
   pre-commit:
+    permissions:
+      contents: read
     runs-on: ubuntu-latest
     container:
       image: quay.io/redhat-artifact-storage/pre-commit-image@sha256:4a243302f55696ccbd48f5fbd9be3f2a94ad90531fbcededa63949cedcc9f699
@@ -16,6 +18,7 @@ jobs:
       - name: Repository checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
+          persist-credentials: false
           fetch-depth: 0
 
       - name: Run pre-commit hooks
