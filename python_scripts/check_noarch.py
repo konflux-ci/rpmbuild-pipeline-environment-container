@@ -19,7 +19,10 @@ def _main():
     params = get_params()
     noarch_files = {}
 
-    for root, _, files in os.walk(params.results_dir):
+    for root, dirs, files in os.walk(params.results_dir):
+        if 'buildroot_repo' in os.path.normpath(root).split(os.sep):
+            continue
+        dirs[:] = [directory for directory in dirs if directory != 'buildroot_repo']
         for fname in files:
             if fname.endswith('.noarch.rpm'):
                 fpath = os.path.join(root, fname)
